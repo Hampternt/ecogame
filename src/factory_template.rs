@@ -47,6 +47,24 @@ pub fn list(conn: &Connection) -> Result<Vec<TemplateSummary>> {
     rows.collect()
 }
 
+/// Update the description text of an existing template. No-op if the template doesn't exist.
+pub fn set_description(conn: &Connection, name: &str, description: &str) -> Result<()> {
+    conn.execute(
+        "UPDATE factory_template SET description = ?1 WHERE name = ?2",
+        params![description, name],
+    )?;
+    Ok(())
+}
+
+/// Rename a template. Errors if `new_name` is already taken.
+pub fn rename(conn: &Connection, old_name: &str, new_name: &str) -> Result<()> {
+    conn.execute(
+        "UPDATE factory_template SET name = ?1 WHERE name = ?2",
+        params![new_name, old_name],
+    )?;
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -69,5 +87,31 @@ mod tests {
         let conn = db::test_db();
         create(&conn, "mine", "").unwrap();
         assert!(create(&conn, "mine", "").is_err());
+    }
+
+    #[test]
+    fn set_description_updates_the_row() {
+        let conn = db::test_db();
+        create(&conn, "mine", "old").unwrap();
+        set_description(&conn, "mine", "new").unwrap();
+        let summary = &list(&conn).unwrap()[0];
+        assert_eq!(summary.description, "new");
+    }
+
+    #[test]
+    fn rename_changes_the_name() {
+        let conn = db::test_db();
+        create(&conn, "mine", "").unwrap();
+        rename(&conn, "mine", "big_mine").unwrap();
+        let names: Vec<_> = list(&conn).unwrap().into_iter().map(|t| t.name).collect();
+        assert_eq!(names, vec!["big_mine"]);
+    }
+
+    #[test]
+    fn rename_to_existing_name_errors() {
+        let conn = db::test_db();
+        create(&conn, "mine", "").unwrap();
+        create(&conn, "bakery", "").unwrap();
+        assert!(rename(&conn, "mine", "bakery").is_err());
     }
 }
