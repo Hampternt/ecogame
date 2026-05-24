@@ -387,4 +387,73 @@ mod tests {
         character::create(&conn, "Alice").unwrap();
         assert!(can_support(&conn, "Alice", "ghost").unwrap().is_none());
     }
+
+    #[test]
+    fn active_tier_factory_cannot_sustain_itself_with_own_output() {
+        let conn = db::test_db();
+        resource::create(&conn, "coal").unwrap();
+        character::create(&conn, "Alice").unwrap();
+        // A "regenerator" that both consumes 1 coal and produces 2 coal at tier 1.
+        // Net output is +1 coal per unit — but it cannot start itself: at the
+        // moment the optimistic pool is computed, only its OWN output exists,
+        // and the resolver subtracts that before checking inputs.
+        factory_template::create(&conn, "regenerator", "").unwrap();
+        factory_template::add_input(&conn, "regenerator", 1, "coal", 1).unwrap();
+        factory_template::add_output(&conn, "regenerator", 1, "coal", 2).unwrap();
+        owned_factory::give(&conn, "Alice", "regenerator", 1).unwrap();
+
+        // Without an external coal source, the regenerator must fall back to tier 0.
+        assert_eq!(active_tier(&conn, "Alice", "regenerator").unwrap(), Some(0));
+    }
+
+    #[test]
+    fn active_tier_falls_back_to_lower_tier_when_top_inputs_unmet() {
+        let conn = db::test_db();
+        resource::create(&conn, "coal").unwrap();
+        resource::create(&conn, "iron").unwrap();
+        resource::create(&conn, "steel").unwrap();
+        character::create(&conn, "Alice").unwrap();
+
+        // A mine producing 1 coal at tier 1 (always active, no inputs).
+        factory_template::create(&conn, "mine", "").unwrap();
+        factory_template::add_output(&conn, "mine", 1, "coal", 1).unwrap();
+        owned_factory::give(&conn, "Alice", "mine", 1).unwrap();
+
+        // A "smelter" with two tiers:
+        //   tier 1: needs 1 coal, produces 1 iron.
+        //   tier 3: needs 1 iron, produces 1 steel.    (no iron available)
+        // Optimistic pool computes against tier 3, but the smelter falls back to
+        // tier 1 because iron is missing.
+        factory_template::create(&conn, "smelter", "").unwrap();
+        factory_template::add_input(&conn, "smelter", 1, "coal", 1).unwrap();
+        factory_template::add_output(&conn, "smelter", 1, "iron", 1).unwrap();
+        factory_template::add_input(&conn, "smelter", 3, "iron", 1).unwrap();
+        factory_template::add_output(&conn, "smelter", 3, "steel", 1).unwrap();
+        owned_factory::give(&conn, "Alice", "smelter", 1).unwrap();
+
+        assert_eq!(active_tier(&conn, "Alice", "smelter").unwrap(), Some(1));
+    }
+
+    #[test]
+    fn can_support_increments_existing_ownership() {
+        let conn = db::test_db();
+        resource::create(&conn, "coal").unwrap();
+        character::create(&conn, "Alice").unwrap();
+        factory_template::create(&conn, "mine", "").unwrap();
+        factory_template::add_output(&conn, "mine", 1, "coal", 1).unwrap();
+        owned_factory::give(&conn, "Alice", "mine", 2).unwrap();
+
+        // The mine has no input requirements at tier 1 — it always runs at tier 1.
+        // can_support on an already-owned template hits the "count += 1" branch.
+        assert_eq!(can_support(&conn, "Alice", "mine").unwrap(), Some(1));
+
+        // And ownership wasn't actually persisted.
+        let owned: i64 = conn.query_row(
+            "SELECT count FROM owned_factory \
+             WHERE character_id = (SELECT id FROM character WHERE name='Alice') \
+               AND template_id  = (SELECT id FROM factory_template WHERE name='mine')",
+            [], |r| r.get(0)
+        ).unwrap();
+        assert_eq!(owned, 2, "can_support must not write to the DB");
+    }
 }
