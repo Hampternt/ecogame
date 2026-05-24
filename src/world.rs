@@ -1,0 +1,206 @@
+use rusqlite::{params, Connection, Result};
+use std::collections::HashMap;
+
+#[derive(Debug, PartialEq, Eq, Clone)]
+pub struct FlowContribution {
+    pub template: String,
+    pub tier: i64,
+    pub count: i64,
+    pub per_unit: i64,
+}
+
+/// The currently-active tier of one owned factory for a character.
+///
+/// Returns `Some(tier)` if the character owns this template; `0` means base.
+/// Returns `Ok(None)` if the character does not own this template at all.
+pub fn active_tier(conn: &Connection, character: &str, template: &str) -> Result<Option<i64>> {
+    let owned = load_owned(conn, character)?;
+    let target_template = template.to_string();
+    let Some(target) = owned.iter().find(|o| o.template == target_template) else {
+        return Ok(None);
+    };
+    let tiers_by_template = load_tier_data(conn)?;
+    let optimistic_pool = compute_optimistic_pool(&owned, &tiers_by_template);
+    Ok(Some(resolve_active_tier(target, &tiers_by_template, &optimistic_pool)))
+}
+
+/// One owned-factory record for resolution purposes.
+struct OwnedRow {
+    template: String,
+    count: i64,
+}
+
+/// All inputs and outputs for a template, grouped by tier, sorted by tier descending.
+struct TemplateTiers {
+    // tier -> (inputs vec, outputs vec); each entry is (resource, per-unit amount)
+    by_tier: Vec<(i64, Vec<(String, i64)>, Vec<(String, i64)>)>,
+}
+
+impl TemplateTiers {
+    fn max_tier(&self) -> i64 {
+        self.by_tier.first().map(|t| t.0).unwrap_or(0)
+    }
+    fn outputs_for_tier(&self, tier: i64) -> &[(String, i64)] {
+        for (t, _ins, outs) in &self.by_tier {
+            if *t == tier { return outs; }
+        }
+        &[]
+    }
+    fn inputs_for_tier(&self, tier: i64) -> &[(String, i64)] {
+        for (t, ins, _outs) in &self.by_tier {
+            if *t == tier { return ins; }
+        }
+        &[]
+    }
+    fn all_tiers_desc(&self) -> impl Iterator<Item = i64> + '_ {
+        self.by_tier.iter().map(|t| t.0)
+    }
+}
+
+fn load_owned(conn: &Connection, character: &str) -> Result<Vec<OwnedRow>> {
+    let mut stmt = conn.prepare(
+        "SELECT t.name, o.count \
+         FROM owned_factory o \
+         JOIN character        c ON c.id = o.character_id \
+         JOIN factory_template t ON t.id = o.template_id \
+         WHERE c.name = ?1"
+    )?;
+    let rows = stmt.query_map(params![character], |row| {
+        Ok(OwnedRow { template: row.get(0)?, count: row.get(1)? })
+    })?;
+    rows.collect()
+}
+
+fn load_tier_data(conn: &Connection) -> Result<HashMap<String, TemplateTiers>> {
+    let mut stmt = conn.prepare(
+        "SELECT t.name, ti.tier, ti.resource, ti.amount, 'in' as kind \
+         FROM template_input ti JOIN factory_template t ON t.id = ti.template_id \
+         UNION ALL \
+         SELECT t.name, ot.tier, ot.resource, ot.amount, 'out' as kind \
+         FROM template_output ot JOIN factory_template t ON t.id = ot.template_id"
+    )?;
+    let mut acc: HashMap<String, HashMap<i64, (Vec<(String, i64)>, Vec<(String, i64)>)>> =
+        HashMap::new();
+    let rows = stmt.query_map([], |row| {
+        Ok((
+            row.get::<_, String>(0)?,
+            row.get::<_, i64>(1)?,
+            row.get::<_, String>(2)?,
+            row.get::<_, i64>(3)?,
+            row.get::<_, String>(4)?,
+        ))
+    })?;
+    for r in rows {
+        let (template, tier, resource, amount, kind) = r?;
+        let by_tier = acc.entry(template).or_default();
+        let entry = by_tier.entry(tier).or_default();
+        if kind == "in" {
+            entry.0.push((resource, amount));
+        } else {
+            entry.1.push((resource, amount));
+        }
+    }
+
+    let mut out = HashMap::new();
+    for (template, by_tier) in acc {
+        let mut tiers: Vec<(i64, Vec<(String, i64)>, Vec<(String, i64)>)> = by_tier
+            .into_iter()
+            .map(|(tier, (ins, outs))| (tier, ins, outs))
+            .collect();
+        tiers.sort_by(|a, b| b.0.cmp(&a.0));   // descending tier
+        out.insert(template, TemplateTiers { by_tier: tiers });
+    }
+    Ok(out)
+}
+
+/// Sum of every owned factory's TOP-TIER outputs, treated as the optimistic pool.
+fn compute_optimistic_pool(
+    owned: &[OwnedRow],
+    tiers_by_template: &HashMap<String, TemplateTiers>,
+) -> HashMap<String, i64> {
+    let mut pool: HashMap<String, i64> = HashMap::new();
+    for row in owned {
+        let Some(tiers) = tiers_by_template.get(&row.template) else { continue };
+        let top = tiers.max_tier();
+        for (resource, amount) in tiers.outputs_for_tier(top) {
+            *pool.entry(resource.clone()).or_insert(0) += amount * row.count;
+        }
+    }
+    pool
+}
+
+/// For one owned row, walk tiers high-to-low; return the highest whose inputs
+/// are met by the pool MINUS that row's own optimistic-tier contribution.
+fn resolve_active_tier(
+    row: &OwnedRow,
+    tiers_by_template: &HashMap<String, TemplateTiers>,
+    optimistic_pool: &HashMap<String, i64>,
+) -> i64 {
+    let Some(tiers) = tiers_by_template.get(&row.template) else { return 0 };
+    let top = tiers.max_tier();
+
+    // pool minus this row's optimistic top-tier output
+    let mut adjusted = optimistic_pool.clone();
+    for (resource, amount) in tiers.outputs_for_tier(top) {
+        let val = adjusted.entry(resource.clone()).or_insert(0);
+        *val -= amount * row.count;
+    }
+
+    for tier in tiers.all_tiers_desc() {
+        if tier == 0 { continue }   // tier 0 has no inputs to satisfy
+        let inputs = tiers.inputs_for_tier(tier);
+        let satisfied = inputs.iter().all(|(resource, amount_per_unit)| {
+            let required = amount_per_unit * row.count;
+            adjusted.get(resource).copied().unwrap_or(0) >= required
+        });
+        if satisfied {
+            return tier;
+        }
+    }
+    0
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{character, db, factory_template, owned_factory, resource};
+
+    /// Build a minimal world: a coal mine producing coal at tier 1 (no input cost),
+    /// owned by Alice. The mine's highest tier is 1 and it's always active.
+    fn world_one_mine() -> Connection {
+        let conn = db::test_db();
+        resource::create(&conn, "coal").unwrap();
+        character::create(&conn, "Alice").unwrap();
+        factory_template::create(&conn, "mine", "").unwrap();
+        factory_template::add_output(&conn, "mine", 1, "coal", 2).unwrap();
+        owned_factory::give(&conn, "Alice", "mine", 1).unwrap();
+        conn
+    }
+
+    #[test]
+    fn active_tier_returns_none_when_not_owned() {
+        let conn = world_one_mine();
+        factory_template::create(&conn, "bakery", "").unwrap();
+        assert!(active_tier(&conn, "Alice", "bakery").unwrap().is_none());
+    }
+
+    #[test]
+    fn active_tier_one_for_mine_with_no_inputs() {
+        let conn = world_one_mine();
+        assert_eq!(active_tier(&conn, "Alice", "mine").unwrap(), Some(1));
+    }
+
+    #[test]
+    fn active_tier_falls_back_to_zero_when_inputs_unmet() {
+        let conn = db::test_db();
+        resource::create(&conn, "coal").unwrap();
+        resource::create(&conn, "steel").unwrap();
+        character::create(&conn, "Alice").unwrap();
+        factory_template::create(&conn, "steelworks", "").unwrap();
+        factory_template::add_input(&conn, "steelworks", 1, "coal", 1).unwrap();
+        factory_template::add_output(&conn, "steelworks", 1, "steel", 1).unwrap();
+        owned_factory::give(&conn, "Alice", "steelworks", 1).unwrap();
+        // No mine in the world — coal is unavailable.
+        assert_eq!(active_tier(&conn, "Alice", "steelworks").unwrap(), Some(0));
+    }
+}
