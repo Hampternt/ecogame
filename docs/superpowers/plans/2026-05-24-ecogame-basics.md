@@ -668,9 +668,12 @@ In `src/resource.rs`, add:
 
 ```rust
 /// Rename a resource. Updates the row in `resource` and every referencing row in
-/// `template_input` and `template_output`. Errors if `new_name` is already taken.
-/// Runs in a single transaction.
+/// `template_input` and `template_output`. Errors if `old_name` does not exist or
+/// `new_name` is already taken. Runs in a single transaction.
 pub fn rename(conn: &Connection, old_name: &str, new_name: &str) -> Result<()> {
+    if !exists(conn, old_name)? {
+        return Err(rusqlite::Error::QueryReturnedNoRows);
+    }
     let tx = conn.unchecked_transaction()?;
     tx.execute("INSERT INTO resource (name) VALUES (?1)", params![new_name])?;
     tx.execute(
@@ -687,7 +690,7 @@ pub fn rename(conn: &Connection, old_name: &str, new_name: &str) -> Result<()> {
 }
 ```
 
-(We insert the new name first, then redirect references, then delete the old name. If the new name already exists, the `INSERT` fails immediately and the transaction rolls back.)
+(We guard against unknown `old_name` first — without this, the INSERT of `new_name` succeeds while the UPDATEs and DELETE no-op, silently creating a fresh resource under `new_name`. Then we insert the new name, redirect references, and delete the old name. If `new_name` already exists, the `INSERT` fails immediately and the transaction rolls back.)
 
 - [ ] **Step 4: Run, confirm pass**
 
@@ -1904,10 +1907,14 @@ Add to `src/owned_factory.rs` (above the `tests` module):
 
 ```rust
 /// Grant a character `count` factories of a template. Increments any existing row.
+/// `count == 0` is a no-op (does not create a phantom zero-count row).
 /// Errors if either name is unknown or `count` is negative.
 pub fn give(conn: &Connection, character: &str, template: &str, count: i64) -> Result<()> {
     if count < 0 {
         return Err(rusqlite::Error::InvalidQuery);
+    }
+    if count == 0 {
+        return Ok(());
     }
     let (char_id, template_id) = lookup_ids(conn, character, template)?;
     conn.execute(
@@ -1926,11 +1933,15 @@ pub fn take(conn: &Connection, character: &str, template: &str, count: i64) -> R
     }
     let (char_id, template_id) = lookup_ids(conn, character, template)?;
     let tx = conn.unchecked_transaction()?;
-    let current: i64 = tx.query_row(
+    let current: i64 = match tx.query_row(
         "SELECT count FROM owned_factory WHERE character_id = ?1 AND template_id = ?2",
         params![char_id, template_id],
         |r| r.get(0),
-    ).unwrap_or(0);
+    ) {
+        Ok(n) => n,
+        Err(rusqlite::Error::QueryReturnedNoRows) => 0,
+        Err(e) => return Err(e),
+    };
 
     let new_count = current - count;
     if new_count < 0 {
@@ -2654,10 +2665,24 @@ EOF
 
 When all tasks pass:
 
-- `cargo test` runs ~55 tests across 5 module test suites with zero failures.
+- `cargo test` runs ~58 tests across 5 module test suites with zero failures.
 - `cargo build` produces a binary that compiles cleanly; `main.rs` is a one-line placeholder.
 - Every public function in the spec has a corresponding implementation with a `///` doc comment and at least one test.
 - The repository is on `main` (or `master`) with one commit per task — 22 commits past the initial spec+plan commit.
+
+## Fixes applied after initial implementation
+
+Three bugs surfaced in the final holistic review of the first execution (2026-05-24). The code in this plan has been **updated in place** so a re-derivation produces the fixed versions directly. The fixes:
+
+1. **`owned_factory::give(_, _, 0)` now early-returns** instead of inserting a phantom `count=0` row (Task 18). Schema's `CHECK (count >= 0)` allowed the row, but it polluted listings.
+
+2. **`resource::rename(unknown_old, new)` now errors** with `QueryReturnedNoRows` instead of silently creating `new` (Task 6). Previously, the `INSERT new_name` succeeded while the `UPDATE`/`DELETE` no-ops left the bogus row behind.
+
+3. **`owned_factory::take` now matches on `QueryReturnedNoRows` explicitly** instead of `unwrap_or(0)` (Task 18). Previously, any DB error (disk failure, lock contention, schema drift) was collapsed into "owns zero."
+
+Additionally, three behavioral lock-in tests were added to `src/world.rs` to cover (a) "factory cannot sustain itself with own output," (b) sparse multi-tier fallback, and (c) `can_support` incrementing already-owned templates.
+
+`character::rename` and `factory_template::rename` have a *milder* version of bug 2 (silent no-op on unknown old name, no spurious creation). They are intentionally NOT fixed in this pass — see "Out of scope" below if revisiting.
 
 ## Out of scope (per spec §2 and §9)
 
