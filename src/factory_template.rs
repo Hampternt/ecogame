@@ -195,6 +195,26 @@ fn load_tier_rows(conn: &Connection, template_id: i64, table: &str) -> Result<Ve
     rows.collect()
 }
 
+/// Delete a template. Errors if any character owns one. Tier rows cascade via FK.
+pub fn delete(conn: &Connection, name: &str) -> Result<()> {
+    conn.execute("DELETE FROM factory_template WHERE name = ?1", params![name])?;
+    Ok(())
+}
+
+/// Delete a template AND all owned_factory rows referencing it. Tier rows cascade via FK.
+/// Runs in a single transaction.
+pub fn delete_force(conn: &Connection, name: &str) -> Result<()> {
+    let tx = conn.unchecked_transaction()?;
+    tx.execute(
+        "DELETE FROM owned_factory \
+         WHERE template_id = (SELECT id FROM factory_template WHERE name = ?1)",
+        params![name],
+    )?;
+    tx.execute("DELETE FROM factory_template WHERE name = ?1", params![name])?;
+    tx.commit()?;
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -382,5 +402,56 @@ mod tests {
             TierRow { tier: 1, resource: "coal".into(), amount: 1 },
             TierRow { tier: 1, resource: "iron".into(), amount: 2 },
         ]);
+    }
+
+    #[test]
+    fn delete_removes_unreferenced_template_and_cascades_tiers() {
+        let conn = db::test_db();
+        crate::resource::create(&conn, "coal").unwrap();
+        create(&conn, "mine", "").unwrap();
+        add_input(&conn, "mine", 1, "coal", 1).unwrap();
+        add_output(&conn, "mine", 1, "coal", 2).unwrap();
+
+        delete(&conn, "mine").unwrap();
+        assert!(get(&conn, "mine").unwrap().is_none());
+        // Tier rows cascaded automatically via the FK CASCADE clause.
+        let in_count: i64 = conn.query_row("SELECT COUNT(*) FROM template_input", [], |r| r.get(0)).unwrap();
+        let out_count: i64 = conn.query_row("SELECT COUNT(*) FROM template_output", [], |r| r.get(0)).unwrap();
+        assert_eq!(in_count, 0);
+        assert_eq!(out_count, 0);
+    }
+
+    #[test]
+    fn delete_blocks_when_owned() {
+        let conn = db::test_db();
+        let template_id = create(&conn, "mine", "").unwrap();
+        conn.execute("INSERT INTO character (name) VALUES ('Alice')", []).unwrap();
+        let char_id: i64 = conn.query_row(
+            "SELECT id FROM character WHERE name = 'Alice'", [], |r| r.get(0)
+        ).unwrap();
+        conn.execute(
+            "INSERT INTO owned_factory (character_id, template_id, count) VALUES (?1, ?2, 1)",
+            params![char_id, template_id],
+        ).unwrap();
+        assert!(delete(&conn, "mine").is_err());
+    }
+
+    #[test]
+    fn delete_force_cascades_ownership() {
+        let conn = db::test_db();
+        let template_id = create(&conn, "mine", "").unwrap();
+        conn.execute("INSERT INTO character (name) VALUES ('Alice')", []).unwrap();
+        let char_id: i64 = conn.query_row(
+            "SELECT id FROM character WHERE name = 'Alice'", [], |r| r.get(0)
+        ).unwrap();
+        conn.execute(
+            "INSERT INTO owned_factory (character_id, template_id, count) VALUES (?1, ?2, 1)",
+            params![char_id, template_id],
+        ).unwrap();
+
+        delete_force(&conn, "mine").unwrap();
+        assert!(get(&conn, "mine").unwrap().is_none());
+        let owned: i64 = conn.query_row("SELECT COUNT(*) FROM owned_factory", [], |r| r.get(0)).unwrap();
+        assert_eq!(owned, 0);
     }
 }
