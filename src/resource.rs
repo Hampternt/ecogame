@@ -41,6 +41,25 @@ pub fn delete_force(conn: &Connection, name: &str) -> Result<()> {
     Ok(())
 }
 
+/// Rename a resource. Updates the row in `resource` and every referencing row in
+/// `template_input` and `template_output`. Errors if `new_name` is already taken.
+/// Runs in a single transaction.
+pub fn rename(conn: &Connection, old_name: &str, new_name: &str) -> Result<()> {
+    let tx = conn.unchecked_transaction()?;
+    tx.execute("INSERT INTO resource (name) VALUES (?1)", params![new_name])?;
+    tx.execute(
+        "UPDATE template_input  SET resource = ?1 WHERE resource = ?2",
+        params![new_name, old_name],
+    )?;
+    tx.execute(
+        "UPDATE template_output SET resource = ?1 WHERE resource = ?2",
+        params![new_name, old_name],
+    )?;
+    tx.execute("DELETE FROM resource WHERE name = ?1", params![old_name])?;
+    tx.commit()?;
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -125,5 +144,34 @@ mod tests {
             .unwrap();
         assert_eq!(input_count, 0);
         assert_eq!(output_count, 0);
+    }
+
+    #[test]
+    fn rename_updates_resource_and_references() {
+        let conn = db::test_db();
+        create(&conn, "coal").unwrap();
+        conn.execute("INSERT INTO factory_template (name) VALUES ('mine')", []).unwrap();
+        conn.execute(
+            "INSERT INTO template_input (template_id, tier, resource, amount) \
+             VALUES (1, 1, 'coal', 1)",
+            [],
+        ).unwrap();
+
+        rename(&conn, "coal", "anthracite").unwrap();
+
+        assert!(!exists(&conn, "coal").unwrap());
+        assert!(exists(&conn, "anthracite").unwrap());
+        let resource: String = conn
+            .query_row("SELECT resource FROM template_input LIMIT 1", [], |row| row.get(0))
+            .unwrap();
+        assert_eq!(resource, "anthracite");
+    }
+
+    #[test]
+    fn rename_to_existing_name_errors() {
+        let conn = db::test_db();
+        create(&conn, "coal").unwrap();
+        create(&conn, "iron").unwrap();
+        assert!(rename(&conn, "coal", "iron").is_err());
     }
 }
