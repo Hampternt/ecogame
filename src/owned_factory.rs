@@ -8,10 +8,13 @@ pub struct Ownership {
 }
 
 /// Grant a character `count` factories of a template. Increments any existing row.
-/// Errors if either name is unknown or `count` is negative.
+/// `count == 0` is a no-op. Errors if either name is unknown or `count` is negative.
 pub fn give(conn: &Connection, character: &str, template: &str, count: i64) -> Result<()> {
     if count < 0 {
         return Err(rusqlite::Error::InvalidQuery);
+    }
+    if count == 0 {
+        return Ok(());
     }
     let (char_id, template_id) = lookup_ids(conn, character, template)?;
     conn.execute(
@@ -150,6 +153,25 @@ mod tests {
             "SELECT count FROM owned_factory", [], |r| r.get(0)
         ).unwrap();
         assert_eq!(count, 5);
+    }
+
+    #[test]
+    fn give_zero_is_a_no_op() {
+        let conn = db::test_db();
+        setup(&conn);
+        give(&conn, "Alice", "mine", 0).unwrap();
+        let rows: i64 = conn.query_row(
+            "SELECT COUNT(*) FROM owned_factory", [], |r| r.get(0)
+        ).unwrap();
+        assert_eq!(rows, 0, "give(0) must not create a phantom row");
+
+        // Also: give(0) on an existing row must not change anything.
+        give(&conn, "Alice", "mine", 3).unwrap();
+        give(&conn, "Alice", "mine", 0).unwrap();
+        let count: i64 = conn.query_row(
+            "SELECT count FROM owned_factory", [], |r| r.get(0)
+        ).unwrap();
+        assert_eq!(count, 3);
     }
 
     #[test]
