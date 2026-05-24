@@ -69,7 +69,7 @@ git add docs/
 git commit -m "$(cat <<'EOF'
 docs: add basics design spec and implementation plan
 
-Co-Authored-By: Claude Opus 4.7 (1M context) <noreply@anthropic.com>
+Co-Authored-By: Claude <noreply@anthropic.com>
 EOF
 )"
 ```
@@ -141,7 +141,7 @@ git add Cargo.toml Cargo.lock .gitignore src/main.rs
 git commit -m "$(cat <<'EOF'
 chore: initialize cargo project with rusqlite dependency
 
-Co-Authored-By: Claude Opus 4.7 (1M context) <noreply@anthropic.com>
+Co-Authored-By: Claude <noreply@anthropic.com>
 EOF
 )"
 ```
@@ -318,7 +318,7 @@ git add src/db.rs src/main.rs
 git commit -m "$(cat <<'EOF'
 feat(db): open connection, apply schema, enable foreign keys
 
-Co-Authored-By: Claude Opus 4.7 (1M context) <noreply@anthropic.com>
+Co-Authored-By: Claude <noreply@anthropic.com>
 EOF
 )"
 ```
@@ -433,7 +433,7 @@ git add src/resource.rs src/main.rs
 git commit -m "$(cat <<'EOF'
 feat(resource): create and exists
 
-Co-Authored-By: Claude Opus 4.7 (1M context) <noreply@anthropic.com>
+Co-Authored-By: Claude <noreply@anthropic.com>
 EOF
 )"
 ```
@@ -490,7 +490,7 @@ git add src/resource.rs
 git commit -m "$(cat <<'EOF'
 feat(resource): list all sorted
 
-Co-Authored-By: Claude Opus 4.7 (1M context) <noreply@anthropic.com>
+Co-Authored-By: Claude <noreply@anthropic.com>
 EOF
 )"
 ```
@@ -608,7 +608,7 @@ git add src/resource.rs
 git commit -m "$(cat <<'EOF'
 feat(resource): delete with block-by-default, delete_force cascade
 
-Co-Authored-By: Claude Opus 4.7 (1M context) <noreply@anthropic.com>
+Co-Authored-By: Claude <noreply@anthropic.com>
 EOF
 )"
 ```
@@ -701,7 +701,7 @@ git add src/resource.rs
 git commit -m "$(cat <<'EOF'
 feat(resource): rename with referential updates
 
-Co-Authored-By: Claude Opus 4.7 (1M context) <noreply@anthropic.com>
+Co-Authored-By: Claude <noreply@anthropic.com>
 EOF
 )"
 ```
@@ -810,7 +810,7 @@ git add src/character.rs src/main.rs
 git commit -m "$(cat <<'EOF'
 feat(character): create, find, Character struct
 
-Co-Authored-By: Claude Opus 4.7 (1M context) <noreply@anthropic.com>
+Co-Authored-By: Claude <noreply@anthropic.com>
 EOF
 )"
 ```
@@ -873,7 +873,7 @@ git add src/character.rs
 git commit -m "$(cat <<'EOF'
 feat(character): list all sorted
 
-Co-Authored-By: Claude Opus 4.7 (1M context) <noreply@anthropic.com>
+Co-Authored-By: Claude <noreply@anthropic.com>
 EOF
 )"
 ```
@@ -939,7 +939,7 @@ git add src/character.rs
 git commit -m "$(cat <<'EOF'
 feat(character): rename
 
-Co-Authored-By: Claude Opus 4.7 (1M context) <noreply@anthropic.com>
+Co-Authored-By: Claude <noreply@anthropic.com>
 EOF
 )"
 ```
@@ -1041,7 +1041,7 @@ git add src/character.rs
 git commit -m "$(cat <<'EOF'
 feat(character): delete with block-by-default, delete_force cascade
 
-Co-Authored-By: Claude Opus 4.7 (1M context) <noreply@anthropic.com>
+Co-Authored-By: Claude <noreply@anthropic.com>
 EOF
 )"
 ```
@@ -1170,7 +1170,7 @@ git add src/factory_template.rs src/main.rs
 git commit -m "$(cat <<'EOF'
 feat(factory_template): create, list, summary struct
 
-Co-Authored-By: Claude Opus 4.7 (1M context) <noreply@anthropic.com>
+Co-Authored-By: Claude <noreply@anthropic.com>
 EOF
 )"
 ```
@@ -1253,7 +1253,7 @@ git add src/factory_template.rs
 git commit -m "$(cat <<'EOF'
 feat(factory_template): set_description, rename
 
-Co-Authored-By: Claude Opus 4.7 (1M context) <noreply@anthropic.com>
+Co-Authored-By: Claude <noreply@anthropic.com>
 EOF
 )"
 ```
@@ -1366,7 +1366,7 @@ git add src/factory_template.rs
 git commit -m "$(cat <<'EOF'
 feat(factory_template): add_input, remove_input
 
-Co-Authored-By: Claude Opus 4.7 (1M context) <noreply@anthropic.com>
+Co-Authored-By: Claude <noreply@anthropic.com>
 EOF
 )"
 ```
@@ -1469,7 +1469,7 @@ git add src/factory_template.rs
 git commit -m "$(cat <<'EOF'
 feat(factory_template): add_output, remove_output
 
-Co-Authored-By: Claude Opus 4.7 (1M context) <noreply@anthropic.com>
+Co-Authored-By: Claude <noreply@anthropic.com>
 EOF
 )"
 ```
@@ -1573,7 +1573,7 @@ git add src/factory_template.rs
 git commit -m "$(cat <<'EOF'
 feat(factory_template): list_tiers, remove_tier
 
-Co-Authored-By: Claude Opus 4.7 (1M context) <noreply@anthropic.com>
+Co-Authored-By: Claude <noreply@anthropic.com>
 EOF
 )"
 ```
@@ -1680,7 +1680,7 @@ git add src/factory_template.rs
 git commit -m "$(cat <<'EOF'
 feat(factory_template): get returns full template with tier rows
 
-Co-Authored-By: Claude Opus 4.7 (1M context) <noreply@anthropic.com>
+Co-Authored-By: Claude <noreply@anthropic.com>
 EOF
 )"
 ```
@@ -1790,7 +1790,7 @@ git add src/factory_template.rs
 git commit -m "$(cat <<'EOF'
 feat(factory_template): delete with block-by-default, delete_force cascade
 
-Co-Authored-By: Claude Opus 4.7 (1M context) <noreply@anthropic.com>
+Co-Authored-By: Claude <noreply@anthropic.com>
 EOF
 )"
 ```
@@ -1999,7 +1999,7 @@ git add src/owned_factory.rs src/main.rs
 git commit -m "$(cat <<'EOF'
 feat(owned_factory): give, take, set_count
 
-Co-Authored-By: Claude Opus 4.7 (1M context) <noreply@anthropic.com>
+Co-Authored-By: Claude <noreply@anthropic.com>
 EOF
 )"
 ```
@@ -2108,7 +2108,7 @@ git add src/owned_factory.rs
 git commit -m "$(cat <<'EOF'
 feat(owned_factory): list_for, owners_of
 
-Co-Authored-By: Claude Opus 4.7 (1M context) <noreply@anthropic.com>
+Co-Authored-By: Claude <noreply@anthropic.com>
 EOF
 )"
 ```
@@ -2372,7 +2372,7 @@ git add src/world.rs src/main.rs
 git commit -m "$(cat <<'EOF'
 feat(world): active_tier with single-pass resolution
 
-Co-Authored-By: Claude Opus 4.7 (1M context) <noreply@anthropic.com>
+Co-Authored-By: Claude <noreply@anthropic.com>
 EOF
 )"
 ```
@@ -2484,7 +2484,7 @@ git add src/world.rs
 git commit -m "$(cat <<'EOF'
 feat(world): resource_flow aggregates per active tier
 
-Co-Authored-By: Claude Opus 4.7 (1M context) <noreply@anthropic.com>
+Co-Authored-By: Claude <noreply@anthropic.com>
 EOF
 )"
 ```
@@ -2643,7 +2643,7 @@ git add src/world.rs
 git commit -m "$(cat <<'EOF'
 feat(world): breakdown, can_support
 
-Co-Authored-By: Claude Opus 4.7 (1M context) <noreply@anthropic.com>
+Co-Authored-By: Claude <noreply@anthropic.com>
 EOF
 )"
 ```
