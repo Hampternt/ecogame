@@ -183,6 +183,76 @@ pub fn resource_flow(conn: &Connection, character: &str) -> Result<HashMap<Strin
     Ok(flow)
 }
 
+/// Per-template contributions to one resource's flow, signed.
+/// Each entry's `per_unit` is positive for outputs, negative for inputs.
+/// Tier is the factory's currently-active tier.
+pub fn breakdown(
+    conn: &Connection,
+    character: &str,
+    resource: &str,
+) -> Result<Vec<FlowContribution>> {
+    let owned = load_owned(conn, character)?;
+    let tiers_by_template = load_tier_data(conn)?;
+    let optimistic_pool = compute_optimistic_pool(&owned, &tiers_by_template);
+
+    let mut out = Vec::new();
+    for row in &owned {
+        let active = resolve_active_tier(row, &tiers_by_template, &optimistic_pool);
+        let Some(tiers) = tiers_by_template.get(&row.template) else { continue };
+
+        let mut per_unit: i64 = 0;
+        for (r, amount) in tiers.outputs_for_tier(active) {
+            if r == resource { per_unit += amount; }
+        }
+        for (r, amount) in tiers.inputs_for_tier(active) {
+            if r == resource { per_unit -= amount; }
+        }
+        if per_unit != 0 {
+            out.push(FlowContribution {
+                template: row.template.clone(),
+                tier: active,
+                count: row.count,
+                per_unit,
+            });
+        }
+    }
+    out.sort_by(|a, b| a.template.cmp(&b.template));
+    Ok(out)
+}
+
+/// If the character bought ONE more of this template, what tier could it run at
+/// given the existing world? Returns `Ok(None)` if the template doesn't exist.
+pub fn can_support(conn: &Connection, character: &str, template: &str) -> Result<Option<i64>> {
+    let template_exists: bool = conn.query_row(
+        "SELECT COUNT(*) FROM factory_template WHERE name = ?1",
+        params![template],
+        |r| r.get::<_, i64>(0),
+    )? > 0;
+    if !template_exists {
+        return Ok(None);
+    }
+
+    let mut owned = load_owned(conn, character)?;
+    let tiers_by_template = load_tier_data(conn)?;
+
+    // Splice in one hypothetical owned factory of this template (or +1 to existing).
+    let mut found = false;
+    for row in owned.iter_mut() {
+        if row.template == template {
+            row.count += 1;
+            found = true;
+            break;
+        }
+    }
+    if !found {
+        owned.push(OwnedRow { template: template.to_string(), count: 1 });
+    }
+
+    let optimistic_pool = compute_optimistic_pool(&owned, &tiers_by_template);
+    let target = owned.iter().find(|o| o.template == template).unwrap();
+    Ok(Some(resolve_active_tier(target, &tiers_by_template, &optimistic_pool)))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -273,5 +343,48 @@ mod tests {
         // No coal source -> steelworks at tier 0 (no inputs, no outputs).
         assert!(flow.get("coal").is_none() || flow.get("coal").copied() == Some(0));
         assert!(flow.get("steel").is_none() || flow.get("steel").copied() == Some(0));
+    }
+
+    #[test]
+    fn breakdown_lists_per_template_contributions() {
+        let conn = db::test_db();
+        resource::create(&conn, "coal").unwrap();
+        character::create(&conn, "Alice").unwrap();
+        factory_template::create(&conn, "mine", "").unwrap();
+        factory_template::add_output(&conn, "mine", 1, "coal", 2).unwrap();
+        owned_factory::give(&conn, "Alice", "mine", 3).unwrap();
+
+        let parts = breakdown(&conn, "Alice", "coal").unwrap();
+        assert_eq!(parts, vec![FlowContribution {
+            template: "mine".into(),
+            tier: 1,
+            count: 3,
+            per_unit: 2,
+        }]);
+    }
+
+    #[test]
+    fn can_support_with_existing_coal_supply() {
+        let conn = db::test_db();
+        resource::create(&conn, "coal").unwrap();
+        resource::create(&conn, "steel").unwrap();
+        character::create(&conn, "Alice").unwrap();
+        factory_template::create(&conn, "mine", "").unwrap();
+        factory_template::add_output(&conn, "mine", 1, "coal", 2).unwrap();
+        factory_template::create(&conn, "steelworks", "").unwrap();
+        factory_template::add_input(&conn, "steelworks", 1, "coal", 1).unwrap();
+        factory_template::add_output(&conn, "steelworks", 1, "steel", 1).unwrap();
+
+        owned_factory::give(&conn, "Alice", "mine", 1).unwrap();
+
+        // Alice could buy a steelworks; with 2 coal available it would run at tier 1.
+        assert_eq!(can_support(&conn, "Alice", "steelworks").unwrap(), Some(1));
+    }
+
+    #[test]
+    fn can_support_unknown_template_returns_none() {
+        let conn = db::test_db();
+        character::create(&conn, "Alice").unwrap();
+        assert!(can_support(&conn, "Alice", "ghost").unwrap().is_none());
     }
 }
