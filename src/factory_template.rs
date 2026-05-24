@@ -124,6 +124,40 @@ pub fn remove_output(conn: &Connection, template: &str, tier: i64, resource: &st
     Ok(())
 }
 
+/// All distinct tier numbers for which this template has rows
+/// (either inputs or outputs). Sorted ascending. Sparse-friendly.
+pub fn list_tiers(conn: &Connection, template: &str) -> Result<Vec<i64>> {
+    let mut stmt = conn.prepare(
+        "SELECT DISTINCT tier FROM (\
+            SELECT tier FROM template_input  \
+              WHERE template_id = (SELECT id FROM factory_template WHERE name = ?1) \
+            UNION \
+            SELECT tier FROM template_output \
+              WHERE template_id = (SELECT id FROM factory_template WHERE name = ?1) \
+         ) ORDER BY tier"
+    )?;
+    let rows = stmt.query_map(params![template], |row| row.get::<_, i64>(0))?;
+    rows.collect()
+}
+
+/// Delete all input and output rows for a given tier of a template.
+/// Runs in a transaction.
+pub fn remove_tier(conn: &Connection, template: &str, tier: i64) -> Result<()> {
+    let tx = conn.unchecked_transaction()?;
+    tx.execute(
+        "DELETE FROM template_input \
+         WHERE template_id = (SELECT id FROM factory_template WHERE name = ?1) AND tier = ?2",
+        params![template, tier],
+    )?;
+    tx.execute(
+        "DELETE FROM template_output \
+         WHERE template_id = (SELECT id FROM factory_template WHERE name = ?1) AND tier = ?2",
+        params![template, tier],
+    )?;
+    tx.commit()?;
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -251,5 +285,36 @@ mod tests {
             "SELECT COUNT(*) FROM template_output", [], |r| r.get(0)
         ).unwrap();
         assert_eq!(count, 0);
+    }
+
+    #[test]
+    fn list_tiers_returns_distinct_sorted_tier_numbers() {
+        let conn = db::test_db();
+        crate::resource::create(&conn, "coal").unwrap();
+        crate::resource::create(&conn, "iron").unwrap();
+        create(&conn, "mine", "").unwrap();
+        add_output(&conn, "mine", 0, "coal", 1).unwrap();
+        add_input(&conn, "mine", 1, "coal", 1).unwrap();
+        add_output(&conn, "mine", 1, "iron", 1).unwrap();
+        add_output(&conn, "mine", 3, "iron", 3).unwrap();
+        assert_eq!(list_tiers(&conn, "mine").unwrap(), vec![0, 1, 3]);
+    }
+
+    #[test]
+    fn remove_tier_deletes_all_inputs_and_outputs_for_that_tier() {
+        let conn = db::test_db();
+        crate::resource::create(&conn, "coal").unwrap();
+        create(&conn, "mine", "").unwrap();
+        add_input(&conn, "mine", 1, "coal", 1).unwrap();
+        add_output(&conn, "mine", 1, "coal", 2).unwrap();
+        add_output(&conn, "mine", 2, "coal", 3).unwrap();
+
+        remove_tier(&conn, "mine", 1).unwrap();
+
+        assert_eq!(list_tiers(&conn, "mine").unwrap(), vec![2]);
+        let in_count: i64 = conn.query_row(
+            "SELECT COUNT(*) FROM template_input", [], |r| r.get(0)
+        ).unwrap();
+        assert_eq!(in_count, 0);
     }
 }
