@@ -33,11 +33,15 @@ pub fn take(conn: &Connection, character: &str, template: &str, count: i64) -> R
     }
     let (char_id, template_id) = lookup_ids(conn, character, template)?;
     let tx = conn.unchecked_transaction()?;
-    let current: i64 = tx.query_row(
+    let current: i64 = match tx.query_row(
         "SELECT count FROM owned_factory WHERE character_id = ?1 AND template_id = ?2",
         params![char_id, template_id],
         |r| r.get(0),
-    ).unwrap_or(0);
+    ) {
+        Ok(n) => n,
+        Err(rusqlite::Error::QueryReturnedNoRows) => 0,
+        Err(e) => return Err(e),
+    };
 
     let new_count = current - count;
     if new_count < 0 {
@@ -240,5 +244,19 @@ mod tests {
             Ownership { character: "Alice".into(), template: "mine".into(), count: 3 },
             Ownership { character: "Bob".into(),   template: "mine".into(), count: 1 },
         ]);
+    }
+
+    #[test]
+    fn take_from_nothing_errors_not_silently_succeeds() {
+        let conn = db::test_db();
+        setup(&conn);
+        // Alice doesn't own any mines. Taking 1 must error (can't go negative),
+        // and the error should NOT be a swallowed DB error. We assert .is_err()
+        // and that the owned_factory table is still empty afterward.
+        assert!(take(&conn, "Alice", "mine", 1).is_err());
+        let rows: i64 = conn.query_row(
+            "SELECT COUNT(*) FROM owned_factory", [], |r| r.get(0)
+        ).unwrap();
+        assert_eq!(rows, 0);
     }
 }
