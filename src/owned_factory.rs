@@ -76,6 +76,46 @@ pub fn set_count(conn: &Connection, character: &str, template: &str, count: i64)
     Ok(())
 }
 
+/// All templates this character owns at least one of, sorted by template name.
+pub fn list_for(conn: &Connection, character: &str) -> Result<Vec<Ownership>> {
+    let mut stmt = conn.prepare(
+        "SELECT c.name, t.name, o.count \
+         FROM owned_factory o \
+         JOIN character        c ON c.id = o.character_id \
+         JOIN factory_template t ON t.id = o.template_id \
+         WHERE c.name = ?1 \
+         ORDER BY t.name"
+    )?;
+    let rows = stmt.query_map(params![character], |row| {
+        Ok(Ownership {
+            character: row.get(0)?,
+            template:  row.get(1)?,
+            count:     row.get(2)?,
+        })
+    })?;
+    rows.collect()
+}
+
+/// All characters who own at least one of this template, sorted by character name.
+pub fn owners_of(conn: &Connection, template: &str) -> Result<Vec<Ownership>> {
+    let mut stmt = conn.prepare(
+        "SELECT c.name, t.name, o.count \
+         FROM owned_factory o \
+         JOIN character        c ON c.id = o.character_id \
+         JOIN factory_template t ON t.id = o.template_id \
+         WHERE t.name = ?1 \
+         ORDER BY c.name"
+    )?;
+    let rows = stmt.query_map(params![template], |row| {
+        Ok(Ownership {
+            character: row.get(0)?,
+            template:  row.get(1)?,
+            count:     row.get(2)?,
+        })
+    })?;
+    rows.collect()
+}
+
 fn lookup_ids(conn: &Connection, character: &str, template: &str) -> Result<(i64, i64)> {
     let char_id: i64 = conn.query_row(
         "SELECT id FROM character WHERE name = ?1",
@@ -148,5 +188,35 @@ mod tests {
             "SELECT COUNT(*) FROM owned_factory", [], |r| r.get(0)
         ).unwrap();
         assert_eq!(rows, 0);
+    }
+
+    #[test]
+    fn list_for_returns_alphabetical_by_template() {
+        let conn = db::test_db();
+        setup(&conn);
+        factory_template::create(&conn, "bakery", "").unwrap();
+        give(&conn, "Alice", "mine", 2).unwrap();
+        give(&conn, "Alice", "bakery", 5).unwrap();
+
+        let owned = list_for(&conn, "Alice").unwrap();
+        assert_eq!(owned, vec![
+            Ownership { character: "Alice".into(), template: "bakery".into(), count: 5 },
+            Ownership { character: "Alice".into(), template: "mine".into(),   count: 2 },
+        ]);
+    }
+
+    #[test]
+    fn owners_of_returns_alphabetical_by_character() {
+        let conn = db::test_db();
+        setup(&conn);
+        character::create(&conn, "Bob").unwrap();
+        give(&conn, "Bob", "mine", 1).unwrap();
+        give(&conn, "Alice", "mine", 3).unwrap();
+
+        let owners = owners_of(&conn, "mine").unwrap();
+        assert_eq!(owners, vec![
+            Ownership { character: "Alice".into(), template: "mine".into(), count: 3 },
+            Ownership { character: "Bob".into(),   template: "mine".into(), count: 1 },
+        ]);
     }
 }
