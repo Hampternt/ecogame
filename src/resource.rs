@@ -16,6 +16,13 @@ pub fn exists(conn: &Connection, name: &str) -> Result<bool> {
     Ok(count > 0)
 }
 
+/// All registered resource names, sorted alphabetically.
+pub fn list(conn: &Connection) -> Result<Vec<String>> {
+    let mut stmt = conn.prepare("SELECT name FROM resource ORDER BY name")?;
+    let rows = stmt.query_map([], |row| row.get::<_, String>(0))?;
+    rows.collect()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -34,5 +41,14 @@ mod tests {
         let conn = db::test_db();
         create(&conn, "coal").unwrap();
         assert!(create(&conn, "coal").is_err());
+    }
+
+    #[test]
+    fn list_returns_all_resources_sorted() {
+        let conn = db::test_db();
+        create(&conn, "iron").unwrap();
+        create(&conn, "coal").unwrap();
+        create(&conn, "wood").unwrap();
+        assert_eq!(list(&conn).unwrap(), vec!["coal", "iron", "wood"]);
     }
 }
