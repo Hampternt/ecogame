@@ -94,6 +94,36 @@ pub fn remove_input(conn: &Connection, template: &str, tier: i64, resource: &str
     Ok(())
 }
 
+/// Add one output row to a given tier of a template.
+/// Tier must be >= 0 (base tier allowed for unconditional baseline output).
+/// Errors if the row already exists or the referenced template or resource
+/// does not exist.
+pub fn add_output(
+    conn: &Connection,
+    template: &str,
+    tier: i64,
+    resource: &str,
+    amount: i64,
+) -> Result<()> {
+    conn.execute(
+        "INSERT INTO template_output (template_id, tier, resource, amount) \
+         VALUES ((SELECT id FROM factory_template WHERE name = ?1), ?2, ?3, ?4)",
+        params![template, tier, resource, amount],
+    )?;
+    Ok(())
+}
+
+/// Remove an output row. No-op if it doesn't exist.
+pub fn remove_output(conn: &Connection, template: &str, tier: i64, resource: &str) -> Result<()> {
+    conn.execute(
+        "DELETE FROM template_output \
+         WHERE template_id = (SELECT id FROM factory_template WHERE name = ?1) \
+           AND tier = ?2 AND resource = ?3",
+        params![template, tier, resource],
+    )?;
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -185,6 +215,40 @@ mod tests {
         remove_input(&conn, "mine", 1, "coal").unwrap();
         let count: i64 = conn.query_row(
             "SELECT COUNT(*) FROM template_input", [], |r| r.get(0)
+        ).unwrap();
+        assert_eq!(count, 0);
+    }
+
+    #[test]
+    fn add_output_creates_row_including_tier_zero() {
+        let conn = db::test_db();
+        crate::resource::create(&conn, "coal").unwrap();
+        create(&conn, "mine", "").unwrap();
+        add_output(&conn, "mine", 0, "coal", 1).unwrap();  // tier 0 allowed for outputs
+        add_output(&conn, "mine", 1, "coal", 2).unwrap();
+        let total: i64 = conn.query_row(
+            "SELECT COUNT(*) FROM template_output", [], |r| r.get(0)
+        ).unwrap();
+        assert_eq!(total, 2);
+    }
+
+    #[test]
+    fn add_output_errors_for_negative_tier() {
+        let conn = db::test_db();
+        crate::resource::create(&conn, "coal").unwrap();
+        create(&conn, "mine", "").unwrap();
+        assert!(add_output(&conn, "mine", -1, "coal", 1).is_err());
+    }
+
+    #[test]
+    fn remove_output_removes_row() {
+        let conn = db::test_db();
+        crate::resource::create(&conn, "coal").unwrap();
+        create(&conn, "mine", "").unwrap();
+        add_output(&conn, "mine", 1, "coal", 2).unwrap();
+        remove_output(&conn, "mine", 1, "coal").unwrap();
+        let count: i64 = conn.query_row(
+            "SELECT COUNT(*) FROM template_output", [], |r| r.get(0)
         ).unwrap();
         assert_eq!(count, 0);
     }
