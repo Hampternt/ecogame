@@ -47,14 +47,22 @@ Every module owns its own inline `#[cfg(test)] mod tests { ... }` block. There a
 
 ---
 
-### Task 1: Project initialization
+### Task 1: Project initialization ✅ DONE
+
+> **Status:** Completed before plan execution began.
+> - Spec + plan committed in `4d93551`.
+> - Cargo scaffold (`Cargo.toml`, `Cargo.lock`, `.gitignore`, `src/main.rs` stub) committed in `98a03ee`.
+> - Rust toolchain: `rustc 1.92.0`, `cargo 1.92.0` (already installed via rustup).
+> - `cargo build` verified green (8.48s, downloaded + compiled `rusqlite` 0.31 with `bundled` SQLite).
+>
+> **Start execution at Task 2.** Steps below are kept as a record of what was done.
 
 **Files:**
 - Create: `Cargo.toml`
 - Create: `.gitignore`
 - Create: `src/main.rs`
 
-- [ ] **Step 1: Commit the spec and plan before any code**
+- [x] **Step 1: Commit the spec and plan before any code**
 
 ```bash
 git add docs/
@@ -66,7 +74,7 @@ EOF
 )"
 ```
 
-- [ ] **Step 2: Write `Cargo.toml`**
+- [x] **Step 2: Write `Cargo.toml`**
 
 Create `Cargo.toml` with:
 
@@ -80,7 +88,7 @@ edition = "2021"
 rusqlite = { version = "0.31", features = ["bundled"] }
 ```
 
-- [ ] **Step 3: Write `.gitignore`**
+- [x] **Step 3: Write `.gitignore`**
 
 Create `.gitignore` with:
 
@@ -90,7 +98,7 @@ Create `.gitignore` with:
 *.db-journal
 ```
 
-- [ ] **Step 4: Write a stub `src/main.rs`**
+- [x] **Step 4: Write a stub `src/main.rs`**
 
 Create `src/main.rs` with:
 
@@ -109,7 +117,7 @@ fn main() {
 
 (Modules referenced here don't exist yet — that's fine; they'll be created in subsequent tasks. The `cargo build` invocation in step 5 will fail until we add them. We're declaring intent now so we don't forget later. **We will not run `cargo build` yet.**)
 
-- [ ] **Step 5: Trim `src/main.rs` to only what compiles right now**
+- [x] **Step 5: Trim `src/main.rs` to only what compiles right now**
 
 Replace the contents of `src/main.rs` with:
 
@@ -121,12 +129,12 @@ fn main() {
 
 We'll add `mod` declarations as each module is created.
 
-- [ ] **Step 6: Verify it compiles**
+- [x] **Step 6: Verify it compiles**
 
 Run: `cargo build`
 Expected: Compiles successfully. First build will download and compile `rusqlite` + dependencies (1–2 minutes). Subsequent builds are fast.
 
-- [ ] **Step 7: Commit**
+- [x] **Step 7: Commit**
 
 ```bash
 git add Cargo.toml Cargo.lock .gitignore src/main.rs
