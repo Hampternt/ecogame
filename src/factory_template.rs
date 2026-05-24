@@ -65,6 +65,35 @@ pub fn rename(conn: &Connection, old_name: &str, new_name: &str) -> Result<()> {
     Ok(())
 }
 
+/// Add one input requirement to a given tier of a template.
+/// Tier must be >= 1. Errors if the row already exists or the referenced
+/// template or resource does not exist (relies on FK + CHECK constraints).
+pub fn add_input(
+    conn: &Connection,
+    template: &str,
+    tier: i64,
+    resource: &str,
+    amount: i64,
+) -> Result<()> {
+    conn.execute(
+        "INSERT INTO template_input (template_id, tier, resource, amount) \
+         VALUES ((SELECT id FROM factory_template WHERE name = ?1), ?2, ?3, ?4)",
+        params![template, tier, resource, amount],
+    )?;
+    Ok(())
+}
+
+/// Remove an input row. No-op if it doesn't exist.
+pub fn remove_input(conn: &Connection, template: &str, tier: i64, resource: &str) -> Result<()> {
+    conn.execute(
+        "DELETE FROM template_input \
+         WHERE template_id = (SELECT id FROM factory_template WHERE name = ?1) \
+           AND tier = ?2 AND resource = ?3",
+        params![template, tier, resource],
+    )?;
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -113,5 +142,50 @@ mod tests {
         create(&conn, "mine", "").unwrap();
         create(&conn, "bakery", "").unwrap();
         assert!(rename(&conn, "mine", "bakery").is_err());
+    }
+
+    #[test]
+    fn add_input_creates_row() {
+        let conn = db::test_db();
+        crate::resource::create(&conn, "coal").unwrap();
+        create(&conn, "mine", "").unwrap();
+        add_input(&conn, "mine", 1, "coal", 2).unwrap();
+
+        let count: i64 = conn.query_row(
+            "SELECT amount FROM template_input \
+             WHERE template_id = (SELECT id FROM factory_template WHERE name='mine') \
+               AND tier = 1 AND resource = 'coal'",
+            [],
+            |r| r.get(0),
+        ).unwrap();
+        assert_eq!(count, 2);
+    }
+
+    #[test]
+    fn add_input_errors_when_resource_unknown() {
+        let conn = db::test_db();
+        create(&conn, "mine", "").unwrap();
+        assert!(add_input(&conn, "mine", 1, "coal", 1).is_err());
+    }
+
+    #[test]
+    fn add_input_errors_for_tier_zero() {
+        let conn = db::test_db();
+        crate::resource::create(&conn, "coal").unwrap();
+        create(&conn, "mine", "").unwrap();
+        assert!(add_input(&conn, "mine", 0, "coal", 1).is_err());
+    }
+
+    #[test]
+    fn remove_input_removes_row() {
+        let conn = db::test_db();
+        crate::resource::create(&conn, "coal").unwrap();
+        create(&conn, "mine", "").unwrap();
+        add_input(&conn, "mine", 1, "coal", 2).unwrap();
+        remove_input(&conn, "mine", 1, "coal").unwrap();
+        let count: i64 = conn.query_row(
+            "SELECT COUNT(*) FROM template_input", [], |r| r.get(0)
+        ).unwrap();
+        assert_eq!(count, 0);
     }
 }
