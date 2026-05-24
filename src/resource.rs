@@ -42,9 +42,12 @@ pub fn delete_force(conn: &Connection, name: &str) -> Result<()> {
 }
 
 /// Rename a resource. Updates the row in `resource` and every referencing row in
-/// `template_input` and `template_output`. Errors if `new_name` is already taken.
-/// Runs in a single transaction.
+/// `template_input` and `template_output`. Errors if `old_name` does not exist or
+/// `new_name` is already taken. Runs in a single transaction.
 pub fn rename(conn: &Connection, old_name: &str, new_name: &str) -> Result<()> {
+    if !exists(conn, old_name)? {
+        return Err(rusqlite::Error::QueryReturnedNoRows);
+    }
     let tx = conn.unchecked_transaction()?;
     tx.execute("INSERT INTO resource (name) VALUES (?1)", params![new_name])?;
     tx.execute(
@@ -173,5 +176,17 @@ mod tests {
         create(&conn, "coal").unwrap();
         create(&conn, "iron").unwrap();
         assert!(rename(&conn, "coal", "iron").is_err());
+    }
+
+    #[test]
+    fn rename_unknown_resource_errors_and_does_not_create() {
+        let conn = db::test_db();
+        let result = rename(&conn, "ghost", "anthracite");
+        assert!(result.is_err(), "renaming an unknown resource must error");
+        assert!(
+            !exists(&conn, "anthracite").unwrap(),
+            "rename must not silently create the target name"
+        );
+        assert!(!exists(&conn, "ghost").unwrap(), "and old name still doesn't exist");
     }
 }
