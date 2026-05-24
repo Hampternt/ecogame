@@ -26,6 +26,18 @@ pub fn find(conn: &Connection, name: &str) -> Result<Option<Character>> {
     }
 }
 
+/// All characters, sorted alphabetically by name.
+pub fn list(conn: &Connection) -> Result<Vec<Character>> {
+    let mut stmt = conn.prepare("SELECT id, name FROM character ORDER BY name")?;
+    let rows = stmt.query_map([], |row| {
+        Ok(Character {
+            id: row.get(0)?,
+            name: row.get(1)?,
+        })
+    })?;
+    rows.collect()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -50,5 +62,15 @@ mod tests {
         let conn = db::test_db();
         create(&conn, "Alice").unwrap();
         assert!(create(&conn, "Alice").is_err());
+    }
+
+    #[test]
+    fn list_returns_all_characters_sorted() {
+        let conn = db::test_db();
+        create(&conn, "Bob").unwrap();
+        create(&conn, "Alice").unwrap();
+        let chars = list(&conn).unwrap();
+        let names: Vec<_> = chars.iter().map(|c| c.name.as_str()).collect();
+        assert_eq!(names, vec!["Alice", "Bob"]);
     }
 }
