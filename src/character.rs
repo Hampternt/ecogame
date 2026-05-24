@@ -38,6 +38,15 @@ pub fn list(conn: &Connection) -> Result<Vec<Character>> {
     rows.collect()
 }
 
+/// Rename a character. Errors if `new_name` is already taken.
+pub fn rename(conn: &Connection, old_name: &str, new_name: &str) -> Result<()> {
+    conn.execute(
+        "UPDATE character SET name = ?1 WHERE name = ?2",
+        params![new_name, old_name],
+    )?;
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -72,5 +81,23 @@ mod tests {
         let chars = list(&conn).unwrap();
         let names: Vec<_> = chars.iter().map(|c| c.name.as_str()).collect();
         assert_eq!(names, vec!["Alice", "Bob"]);
+    }
+
+    #[test]
+    fn rename_updates_character() {
+        let conn = db::test_db();
+        let id = create(&conn, "Alice").unwrap();
+        rename(&conn, "Alice", "Alyssa").unwrap();
+        let found = find(&conn, "Alyssa").unwrap().unwrap();
+        assert_eq!(found, Character { id, name: "Alyssa".to_string() });
+        assert!(find(&conn, "Alice").unwrap().is_none());
+    }
+
+    #[test]
+    fn rename_to_existing_name_errors() {
+        let conn = db::test_db();
+        create(&conn, "Alice").unwrap();
+        create(&conn, "Bob").unwrap();
+        assert!(rename(&conn, "Alice", "Bob").is_err());
     }
 }
