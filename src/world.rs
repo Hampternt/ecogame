@@ -160,6 +160,29 @@ fn resolve_active_tier(
     0
 }
 
+/// Net resource flow for a character: for every resource produced or consumed
+/// by their owned factories (at each factory's active tier), the signed sum.
+/// Positive = surplus, negative = deficit. Resources not touched are omitted.
+pub fn resource_flow(conn: &Connection, character: &str) -> Result<HashMap<String, i64>> {
+    let owned = load_owned(conn, character)?;
+    let tiers_by_template = load_tier_data(conn)?;
+    let optimistic_pool = compute_optimistic_pool(&owned, &tiers_by_template);
+
+    let mut flow: HashMap<String, i64> = HashMap::new();
+    for row in &owned {
+        let active = resolve_active_tier(row, &tiers_by_template, &optimistic_pool);
+        let Some(tiers) = tiers_by_template.get(&row.template) else { continue };
+
+        for (resource, amount) in tiers.outputs_for_tier(active) {
+            *flow.entry(resource.clone()).or_insert(0) += amount * row.count;
+        }
+        for (resource, amount) in tiers.inputs_for_tier(active) {
+            *flow.entry(resource.clone()).or_insert(0) -= amount * row.count;
+        }
+    }
+    Ok(flow)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -202,5 +225,53 @@ mod tests {
         owned_factory::give(&conn, "Alice", "steelworks", 1).unwrap();
         // No mine in the world — coal is unavailable.
         assert_eq!(active_tier(&conn, "Alice", "steelworks").unwrap(), Some(0));
+    }
+
+    #[test]
+    fn resource_flow_one_mine_produces_two_coal() {
+        let conn = world_one_mine();
+        let flow = resource_flow(&conn, "Alice").unwrap();
+        assert_eq!(flow.get("coal").copied(), Some(2));
+    }
+
+    #[test]
+    fn resource_flow_chain_mine_feeds_steelworks() {
+        let conn = db::test_db();
+        resource::create(&conn, "coal").unwrap();
+        resource::create(&conn, "steel").unwrap();
+        character::create(&conn, "Alice").unwrap();
+
+        factory_template::create(&conn, "mine", "").unwrap();
+        factory_template::add_output(&conn, "mine", 1, "coal", 2).unwrap();
+
+        factory_template::create(&conn, "steelworks", "").unwrap();
+        factory_template::add_input(&conn, "steelworks", 1, "coal", 1).unwrap();
+        factory_template::add_output(&conn, "steelworks", 1, "steel", 1).unwrap();
+
+        owned_factory::give(&conn, "Alice", "mine", 1).unwrap();
+        owned_factory::give(&conn, "Alice", "steelworks", 1).unwrap();
+
+        let flow = resource_flow(&conn, "Alice").unwrap();
+        // mine produces 2 coal at tier 1; steelworks consumes 1 coal at tier 1 (active)
+        // and produces 1 steel.
+        assert_eq!(flow.get("coal").copied(),  Some(1));
+        assert_eq!(flow.get("steel").copied(), Some(1));
+    }
+
+    #[test]
+    fn resource_flow_steelworks_alone_falls_to_base_zero() {
+        let conn = db::test_db();
+        resource::create(&conn, "coal").unwrap();
+        resource::create(&conn, "steel").unwrap();
+        character::create(&conn, "Alice").unwrap();
+        factory_template::create(&conn, "steelworks", "").unwrap();
+        factory_template::add_input(&conn, "steelworks", 1, "coal", 1).unwrap();
+        factory_template::add_output(&conn, "steelworks", 1, "steel", 1).unwrap();
+        owned_factory::give(&conn, "Alice", "steelworks", 1).unwrap();
+
+        let flow = resource_flow(&conn, "Alice").unwrap();
+        // No coal source -> steelworks at tier 0 (no inputs, no outputs).
+        assert!(flow.get("coal").is_none() || flow.get("coal").copied() == Some(0));
+        assert!(flow.get("steel").is_none() || flow.get("steel").copied() == Some(0));
     }
 }
