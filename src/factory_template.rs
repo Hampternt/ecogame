@@ -158,6 +158,43 @@ pub fn remove_tier(conn: &Connection, template: &str, tier: i64) -> Result<()> {
     Ok(())
 }
 
+/// Fetch the full definition of a template: metadata + all tier inputs + all tier outputs.
+/// Input rows are sorted by (tier, resource). Output rows are sorted by (tier, resource).
+/// Returns `Ok(None)` if no template with this name exists.
+pub fn get(conn: &Connection, name: &str) -> Result<Option<FullTemplate>> {
+    let meta = conn.query_row(
+        "SELECT id, name, description FROM factory_template WHERE name = ?1",
+        params![name],
+        |row| Ok((row.get::<_, i64>(0)?, row.get::<_, String>(1)?, row.get::<_, String>(2)?)),
+    );
+    let (id, name, description) = match meta {
+        Ok(t) => t,
+        Err(rusqlite::Error::QueryReturnedNoRows) => return Ok(None),
+        Err(e) => return Err(e),
+    };
+
+    let inputs = load_tier_rows(conn, id, "template_input")?;
+    let outputs = load_tier_rows(conn, id, "template_output")?;
+
+    Ok(Some(FullTemplate { id, name, description, inputs, outputs }))
+}
+
+fn load_tier_rows(conn: &Connection, template_id: i64, table: &str) -> Result<Vec<TierRow>> {
+    let sql = format!(
+        "SELECT tier, resource, amount FROM {table} \
+         WHERE template_id = ?1 ORDER BY tier, resource"
+    );
+    let mut stmt = conn.prepare(&sql)?;
+    let rows = stmt.query_map(params![template_id], |row| {
+        Ok(TierRow {
+            tier: row.get(0)?,
+            resource: row.get(1)?,
+            amount: row.get(2)?,
+        })
+    })?;
+    rows.collect()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -316,5 +353,34 @@ mod tests {
             "SELECT COUNT(*) FROM template_input", [], |r| r.get(0)
         ).unwrap();
         assert_eq!(in_count, 0);
+    }
+
+    #[test]
+    fn get_returns_none_for_unknown_template() {
+        let conn = db::test_db();
+        assert!(get(&conn, "ghost").unwrap().is_none());
+    }
+
+    #[test]
+    fn get_returns_full_template_with_tier_rows_sorted() {
+        let conn = db::test_db();
+        crate::resource::create(&conn, "coal").unwrap();
+        crate::resource::create(&conn, "iron").unwrap();
+        let id = create(&conn, "mine", "rich mine").unwrap();
+        add_input(&conn, "mine", 1, "coal", 1).unwrap();
+        add_output(&conn, "mine", 1, "iron", 2).unwrap();
+        add_output(&conn, "mine", 1, "coal", 1).unwrap();
+
+        let full = get(&conn, "mine").unwrap().unwrap();
+        assert_eq!(full.id, id);
+        assert_eq!(full.name, "mine");
+        assert_eq!(full.description, "rich mine");
+        assert_eq!(full.inputs, vec![
+            TierRow { tier: 1, resource: "coal".into(), amount: 1 },
+        ]);
+        assert_eq!(full.outputs, vec![
+            TierRow { tier: 1, resource: "coal".into(), amount: 1 },
+            TierRow { tier: 1, resource: "iron".into(), amount: 2 },
+        ]);
     }
 }
