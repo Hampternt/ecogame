@@ -23,6 +23,24 @@ pub fn list(conn: &Connection) -> Result<Vec<String>> {
     rows.collect()
 }
 
+/// Delete a resource. Errors if any template_input or template_output row
+/// references it (relies on the FK constraint to surface the error).
+pub fn delete(conn: &Connection, name: &str) -> Result<()> {
+    conn.execute("DELETE FROM resource WHERE name = ?1", params![name])?;
+    Ok(())
+}
+
+/// Delete a resource AND all template_input/template_output rows referencing it.
+/// Runs in a single transaction so partial failure is impossible.
+pub fn delete_force(conn: &Connection, name: &str) -> Result<()> {
+    let tx = conn.unchecked_transaction()?;
+    tx.execute("DELETE FROM template_input  WHERE resource = ?1", params![name])?;
+    tx.execute("DELETE FROM template_output WHERE resource = ?1", params![name])?;
+    tx.execute("DELETE FROM resource        WHERE name     = ?1", params![name])?;
+    tx.commit()?;
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -50,5 +68,62 @@ mod tests {
         create(&conn, "coal").unwrap();
         create(&conn, "wood").unwrap();
         assert_eq!(list(&conn).unwrap(), vec!["coal", "iron", "wood"]);
+    }
+
+    #[test]
+    fn delete_removes_unreferenced_resource() {
+        let conn = db::test_db();
+        create(&conn, "coal").unwrap();
+        delete(&conn, "coal").unwrap();
+        assert!(!exists(&conn, "coal").unwrap());
+    }
+
+    #[test]
+    fn delete_blocks_if_referenced() {
+        let conn = db::test_db();
+        create(&conn, "coal").unwrap();
+        // Insert a factory_template + a template_input referencing coal directly,
+        // so we test delete-block without depending on factory_template module.
+        conn.execute(
+            "INSERT INTO factory_template (name) VALUES ('mine')",
+            [],
+        ).unwrap();
+        conn.execute(
+            "INSERT INTO template_input (template_id, tier, resource, amount) \
+             VALUES (1, 1, 'coal', 1)",
+            [],
+        ).unwrap();
+        assert!(delete(&conn, "coal").is_err());
+        assert!(exists(&conn, "coal").unwrap());
+    }
+
+    #[test]
+    fn delete_force_cascades_template_rows() {
+        let conn = db::test_db();
+        create(&conn, "coal").unwrap();
+        conn.execute("INSERT INTO factory_template (name) VALUES ('mine')", []).unwrap();
+        conn.execute(
+            "INSERT INTO template_input (template_id, tier, resource, amount) \
+             VALUES (1, 1, 'coal', 1)",
+            [],
+        ).unwrap();
+        conn.execute(
+            "INSERT INTO template_output (template_id, tier, resource, amount) \
+             VALUES (1, 1, 'coal', 2)",
+            [],
+        ).unwrap();
+
+        delete_force(&conn, "coal").unwrap();
+        assert!(!exists(&conn, "coal").unwrap());
+
+        // The referencing rows should be gone too.
+        let input_count: i64 = conn
+            .query_row("SELECT COUNT(*) FROM template_input", [], |row| row.get(0))
+            .unwrap();
+        let output_count: i64 = conn
+            .query_row("SELECT COUNT(*) FROM template_output", [], |row| row.get(0))
+            .unwrap();
+        assert_eq!(input_count, 0);
+        assert_eq!(output_count, 0);
     }
 }
